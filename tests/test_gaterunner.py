@@ -1,4 +1,8 @@
 import io
+import json
+import os
+import shlex
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -16,11 +20,8 @@ def write_gate(dirpath: Path, body: str) -> Path:
 
 
 def py_step(name, code, **extra):
-    lines = [f'[[step]]', f'name = "{name}"', f'command = [{sys.executable!r}, "-c", {code!r}]'.replace("'", '"')]
-    # Build TOML manually with proper escaping via repr-like double quotes:
-    # sys.executable and code contain no double quotes in our test cases.
-    cmd = f'command = ["{sys.executable}", "-c", "{code}"]'
-    lines = [f'[[step]]', f'name = "{name}"', cmd]
+    lines = ['[[step]]', 'name = ' + json.dumps(name),
+             'command = ' + json.dumps([sys.executable, '-c', code])]
     for k, v in extra.items():
         if isinstance(v, bool):
             lines.append(f"{k} = {str(v).lower()}")
@@ -84,15 +85,19 @@ class RunTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             d = Path(td)
             (d / "sub").mkdir()
+            argv = [sys.executable, '-c', "import os; open('x.txt','w').write(os.environ['GATE_TEST_VALUE'])"]
+            shell_command = subprocess.list2cmdline(argv) if os.name == 'nt' else shlex.join(argv)
             body = (
                 '[gate]\nname = "misc"\n[[step]]\nname = "shell"\n'
-                f'command = "{sys.executable} -c \\"open(\'x.txt\',\'w\').write(\'y\')\\""\n'
+                'command = ' + json.dumps(shell_command) + '\n'
                 'cwd = "sub"\n'
+                'env = { GATE_TEST_VALUE = "y" }\n'
             )
             gate = gr.load_gate(write_gate(d, body))
             code = gr.run_gate(gate, out=io.StringIO())
             self.assertEqual(code, 0)
             self.assertTrue((d / "sub" / "x.txt").exists())
+            self.assertEqual((d / "sub" / "x.txt").read_text(), 'y')
 
     def test_dry_run_executes_nothing(self):
         with tempfile.TemporaryDirectory() as td:
@@ -203,6 +208,27 @@ class InitTests(unittest.TestCase):
             out.write_text("x", encoding="utf-8")
             code = gr.main(["init", "--stack", "rust", "--out", str(out)])
             self.assertEqual(code, 2)
+
+
+
+class JsonCliTests(unittest.TestCase):
+    def test_plan_does_not_execute_and_run_outputs_clean_json(self):
+        with tempfile.TemporaryDirectory() as td:
+            gate = write_gate(Path(td), '\n'.join((
+                py_step("fails", "from pathlib import Path; Path('marker').touch(); print('child'); raise SystemExit(7)"),
+                py_step("skipped", "print('must not run')"),
+            )))
+            argv = [sys.executable, gr.__file__, "run", str(gate), "--json"]
+            plan = subprocess.run([*argv, "--dry-run"], capture_output=True, text=True)
+            self.assertEqual(plan.returncode, 0, plan.stderr)
+            self.assertTrue(json.loads(plan.stdout)["dry_run"])
+            self.assertFalse(gate.with_name("marker").exists())
+            run = subprocess.run(argv, capture_output=True, text=True)
+            self.assertEqual(run.returncode, 1, run.stderr)
+            self.assertEqual([step["result"] for step in json.loads(run.stdout)["steps"]],
+                             ["FAIL", "SKIP"])
+            self.assertIn("child", run.stderr)
+            self.assertTrue(gate.with_name("marker").exists())
 
 
 if __name__ == "__main__":
