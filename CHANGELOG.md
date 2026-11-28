@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.1 - 2026-11-28
 
 - Local tools can now read the planned steps or results without picking through progress messages.
 
