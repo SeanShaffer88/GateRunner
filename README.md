@@ -85,6 +85,11 @@ package                        SKIP     0.00s
 
 `--dry-run` prints the numbered plan and all warnings without executing anything — the fastest way to audit a gate file.
 
+For local AI and scripts, add `--json` to `run`. Standard output is one JSON
+object with version, gate name, warnings, and the steps/results. Progress and
+child output go to standard error. Combine with `--dry-run` to inspect the
+plan without executing it. Plans include command arguments; review before sharing.
+
 ## Warnings
 
 Warnings are printed on both `run` and `run --dry-run`; they never change the exit code by themselves.

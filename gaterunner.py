@@ -28,6 +28,7 @@ Lessons encoded as warnings (see collect_warnings):
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import queue
 import shlex
@@ -36,7 +37,7 @@ import sys
 import threading
 import time
 import tomllib
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 __version__ = "0.1.0"
@@ -237,7 +238,7 @@ def collect_warnings(gate: Gate) -> list[str]:
 # ---------------------------------------------------------------------------
 
 
-def _run_one(step: Step, base_dir: Path) -> tuple[str, float]:
+def _run_one(step: Step, base_dir: Path, out) -> tuple[str, float]:
     """Run one step, streaming output prefixed with the step name.
 
     Returns (result, duration) where result is PASS / FAIL / TIMEOUT.
@@ -291,8 +292,8 @@ def _run_one(step: Step, base_dir: Path) -> tuple[str, float]:
             if proc.poll() is not None:
                 break
             continue
-        sys.stdout.write(f"[{step.name}] {line}")
-        sys.stdout.flush()
+        out.write(f"[{step.name}] {line}")
+        out.flush()
     try:
         proc.wait(timeout=5)
     except subprocess.TimeoutExpired:
@@ -309,7 +310,7 @@ def _run_one(step: Step, base_dir: Path) -> tuple[str, float]:
     return ("PASS" if proc.returncode == 0 else "FAIL"), duration
 
 
-def run_gate(gate: Gate, dry_run: bool = False, out=None) -> int:
+def run_gate(gate: Gate, dry_run: bool = False, out=None, *, json_out=None) -> int:
     out = out or sys.stdout
     warnings = collect_warnings(gate)
     total = len(gate.steps)
@@ -327,6 +328,12 @@ def run_gate(gate: Gate, dry_run: bool = False, out=None) -> int:
                 f"{'' if step.required else ' (optional)'}",
                 file=out,
             )
+        if json_out is not None:
+            print(json.dumps({
+                "version": 1, "gate": gate.name, "dry_run": True, "warnings": warnings,
+                "steps": [dict(name=s.name, command=s.command, required=s.required,
+                               cwd=s.cwd, timeout_sec=s.timeout_sec) for s in gate.steps],
+            }), file=json_out)
         return 0
 
     base_dir = gate.path.parent if gate.path else Path.cwd()
@@ -342,7 +349,7 @@ def run_gate(gate: Gate, dry_run: bool = False, out=None) -> int:
         eta = format_eta(durations, total - (i - 1))
         eta_text = "ETA unknown" if eta == "unknown" else f"ETA {eta} based on completed steps"
         print(f"[step {i}/{total} — {pct}% — {eta_text}] {step.name}: {step.command_display()}", file=out, flush=True)
-        result, duration = _run_one(step, base_dir)
+        result, duration = _run_one(step, base_dir, out)
         durations.append(duration)
         results.append(StepResult(step.name, result, duration))
         if result != "PASS":
@@ -357,6 +364,12 @@ def run_gate(gate: Gate, dry_run: bool = False, out=None) -> int:
     print(f"{'-' * 30} {'-' * 8} --------", file=out)
     for r in results:
         print(f"{r.name:<30} {r.result:<8} {r.duration:.2f}s", file=out)
+    if json_out is not None:
+        print(json.dumps({
+            "version": 1, "gate": gate.name, "dry_run": False, "warnings": warnings,
+            "steps": [asdict(result) | {"required": step.required}
+                      for result, step in zip(results, gate.steps)],
+        }), file=json_out)
     return 1 if failed_required else 0
 
 
@@ -487,6 +500,7 @@ def main(argv: list[str] | None = None) -> int:
     p_run = sub.add_parser("run", help="run a gate")
     p_run.add_argument("gate", nargs="?", default="gate.toml")
     p_run.add_argument("--dry-run", action="store_true")
+    p_run.add_argument("--json", action="store_true", help="Send JSON to stdout and progress to stderr")
 
     p_init = sub.add_parser("init", help="generate a gate.toml for a stack")
     p_init.add_argument("--stack", required=True, choices=sorted(PRESETS))
@@ -513,7 +527,9 @@ def main(argv: list[str] | None = None) -> int:
         except (tomllib.TOMLDecodeError, ValueError) as exc:
             print(f"error: cannot parse {args.gate}: {exc}", file=sys.stderr)
             return 2
-        return run_gate(gate, dry_run=args.dry_run)
+        return run_gate(gate, dry_run=args.dry_run,
+                        out=sys.stderr if args.json else None,
+                        json_out=sys.stdout if args.json else None)
 
     return 2
 

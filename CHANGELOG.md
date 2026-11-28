@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Local tools can now read the planned steps or results without picking through progress messages.
+
 ## 0.1.0 — 2026-10-24
 
 - Initial release.
