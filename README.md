@@ -1,3 +1,18 @@
+# GateRunner
+
+Run your project’s local checks in order and see which step failed.
+
+**On this page:** [Start here](#start-here) · [Guide](#help-and-reference)
+
+## Start here
+
+Open the guide below for setup and usage.
+
+## Help and reference
+
+<details>
+<summary>Usage and troubleshooting</summary>
+
 ## TL;DR
 
 GateRunner is a unified local quality-gate runner: one `gate.toml` declares the exact steps a project must pass, GateRunner runs them in order, streams their output, warns about known-dangerous gate patterns learned from real incidents, and prints a pass/fail summary with timing and a running ETA. Python 3.11+, standard library only, zero dependencies.
@@ -131,3 +146,5 @@ The `gate.toml` in this repo runs `compileall` plus the full `unittest` discover
 ## License
 
 MIT — see [LICENSE](LICENSE). Copyright (c) 2026 Sean Shaffer.
+
+</details>
