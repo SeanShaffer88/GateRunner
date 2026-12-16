@@ -106,6 +106,20 @@ object with version, gate name, warnings, and the steps/results. Progress and
 child output go to standard error. Combine with `--dry-run` to inspect the
 plan without executing it. Plans include command arguments; review before sharing.
 
+The standalone consumer in `tests/fixtures/json_consumer.py` demonstrates reading both a dry-run plan and a completed result, validating schema version `1`, and keeping child/progress output separate from JSON stdout.
+
+## Publish to PyPI
+
+`.github/workflows/publish-pypi.yml` builds and validates wheel and source distributions whenever a GitHub release is published, then uploads them using PyPI Trusted Publishing (GitHub OIDC; no long-lived PyPI token). It first verifies that the release tag, without its optional `v` prefix, matches `project.version` in `pyproject.toml`.
+
+One-time setup is required before the first upload:
+
+1. Configure a PyPI Trusted Publisher for owner `SeanShaffer88`, repository `GateRunner`, workflow `.github/workflows/publish-pypi.yml`, and GitHub environment `pypi`. If the project has not been created on PyPI, use PyPI's pending-publisher flow.
+2. Ensure the GitHub repository has the `pypi` environment (add any desired protection rules there).
+3. Publish a GitHub release whose tag matches the package version, for example `v0.1.3` for version `0.1.3`.
+
+This automation applies to future `published` releases; the existing v0.1.2 release predates the workflow and is not retroactively uploaded.
+
 ## Warnings
 
 Warnings are printed on both `run` and `run --dry-run`; they never change the exit code by themselves.

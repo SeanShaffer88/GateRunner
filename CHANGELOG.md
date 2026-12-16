@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Add a standalone downstream consumer test for the versioned `--json` plan and result contract.
+- Automate GitHub release publishing to PyPI with OIDC trusted publishing; tag/version validation and package checks run before upload.
+
 ## 0.1.2 - 2026-12-16
 
 - Timeouts and Ctrl-C now terminate the step's process tree (POSIX process groups; Windows `taskkill /T`) instead of leaving child processes running.

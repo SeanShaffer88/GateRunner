@@ -8,12 +8,15 @@ GateRunner reads an ordered list of project checks, shows which checks ran, and 
 - Gate TOML is validated before execution, and command-launch failures are reported cleanly.
 - CI is configured for Ubuntu and Windows on Python 3.11 and 3.12.
 - Real-project smoke checks exercise all five presets: Python, Rust, Rust GUI, .NET, and Flutter. Rust GUI includes a binary-target test; .NET and Flutter fixtures include actual test cases.
-- CI is configured to run Rust and .NET template smoke checks on Ubuntu and Windows, with Flutter on Ubuntu.
+
+## Completed after 0.1.2
+
+- A standalone downstream consumer parses both `--json` dry-run plans and execution results, and verifies the versioned schema and output-channel separation.
+- Future published GitHub releases are configured to build, validate, and publish distributions to PyPI using OIDC trusted publishing.
 
 ## Next
 
-- Review the first Windows CI run for process-tree timeout and cancellation behavior; Windows cleanup uses `taskkill /T`.
-- Continue checking JSON output with downstream scripts as the result schema evolves.
-- Continue checking JSON output with downstream scripts as the result schema evolves.
+- Configure PyPI's trusted publisher for this repository and the `pypi` GitHub environment; the workflow will not publish until this one-time account-side setup is complete.
+- Keep checking JSON output with downstream scripts as the result schema evolves.
 
-Keep the runner local and free of extra dependencies.
+Keep the runner local and free of extra runtime dependencies.

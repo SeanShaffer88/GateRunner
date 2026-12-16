@@ -332,22 +332,36 @@ class InitTests(unittest.TestCase):
 
 
 class JsonCliTests(unittest.TestCase):
-    def test_plan_does_not_execute_and_run_outputs_clean_json(self):
+    def test_downstream_consumer_reads_plan_and_result_contract(self):
         with tempfile.TemporaryDirectory() as td:
-            gate = write_gate(Path(td), '\n'.join((
-                py_step("fails", "from pathlib import Path; Path('marker').touch(); print('child'); raise SystemExit(7)"),
+            directory = Path(td)
+            gate = write_gate(directory, '\n'.join((
+                '[gate]',
+                'name = "consumer-fixture"',
+                py_step(
+                    "fails",
+                    "from pathlib import Path; Path('marker').touch(); "
+                    "print('consumer-' + 'child-marker'); raise SystemExit(7)",
+                ),
                 py_step("skipped", "print('must not run')"),
             )))
-            argv = [sys.executable, gr.__file__, "run", str(gate), "--json"]
-            plan = subprocess.run([*argv, "--dry-run"], capture_output=True, text=True)
-            self.assertEqual(plan.returncode, 0, plan.stderr)
-            self.assertTrue(json.loads(plan.stdout)["dry_run"])
+            consumer = Path(__file__).parent / "fixtures" / "json_consumer.py"
+            runner = Path(gr.__file__).resolve()
+
+            plan = subprocess.run(
+                [sys.executable, str(consumer), str(runner), str(gate), "plan"],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(plan.returncode, 0, plan.stderr + plan.stdout)
+            self.assertIn("consumer accepted plan JSON", plan.stdout)
             self.assertFalse(gate.with_name("marker").exists())
-            run = subprocess.run(argv, capture_output=True, text=True)
-            self.assertEqual(run.returncode, 1, run.stderr)
-            self.assertEqual([step["result"] for step in json.loads(run.stdout)["steps"]],
-                             ["FAIL", "SKIP"])
-            self.assertIn("child", run.stderr)
+
+            run = subprocess.run(
+                [sys.executable, str(consumer), str(runner), str(gate), "run"],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(run.returncode, 0, run.stderr + run.stdout)
+            self.assertIn("consumer accepted run JSON", run.stdout)
             self.assertTrue(gate.with_name("marker").exists())
 
 
