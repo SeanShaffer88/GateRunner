@@ -91,6 +91,13 @@ def smoke_dotnet_template() -> None:
         print("dotnet preset passed and ran its test project")
 
 
+def run_flutter_tool(command: list[str], project: Path) -> None:
+    result = subprocess.run(command, cwd=project, capture_output=True, text=True)
+    if result.returncode != 0:
+        details = (result.stdout + "\n" + result.stderr).strip()
+        raise RuntimeError(f"{command!r} failed with exit {result.returncode}:\n{details}")
+
+
 def smoke_flutter_template() -> None:
     with tempfile.TemporaryDirectory() as td:
         project = Path(td)
@@ -133,8 +140,8 @@ def smoke_flutter_template() -> None:
         # Give the formatter the package metadata it expects, and start with a
         # formatted fixture so the preset's format --check step tests the gate
         # rather than failing on our hand-written sample source.
-        subprocess.run(["flutter", "pub", "get"], cwd=project, check=True)
-        subprocess.run(["dart", "format", "lib", "test"], cwd=project, check=True)
+        run_flutter_tool(["flutter", "pub", "get"], project)
+        run_flutter_tool(["dart", "format", "lib", "test"], project)
         # A zero gate exit proves the analyze and widget-test steps passed;
         # Flutter's progress wording differs across SDK releases.
         run_gate_in(project, "flutter")
@@ -147,12 +154,19 @@ def main() -> int:
         "--stack", choices=("rust", "rust-gui", "dotnet", "flutter"), required=True
     )
     args = parser.parse_args()
-    if args.stack in ("rust", "rust-gui"):
-        smoke_rust_template(args.stack)
-    elif args.stack == "dotnet":
-        smoke_dotnet_template()
-    else:
-        smoke_flutter_template()
+    try:
+        if args.stack in ("rust", "rust-gui"):
+            smoke_rust_template(args.stack)
+        elif args.stack == "dotnet":
+            smoke_dotnet_template()
+        else:
+            smoke_flutter_template()
+    except Exception as exc:
+        # Surface actionable SDK diagnostics in the check annotations too;
+        # some log viewers do not expose the full runner output.
+        detail = str(exc)[:4000].replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+        print(f"::error title={args.stack} template smoke::{detail}")
+        raise
     return 0
 
 
