@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.3 - 2026-12-16
+
+- Add a standalone downstream consumer test for the versioned `--json` plan and result contract.
+- Publish stable GitHub releases to PyPI without a stored API token. Check the tag, packages and installed command before upload.
+
 ## 0.1.2 - 2026-12-16
 
 - Timeouts and Ctrl-C now terminate the step's process tree (POSIX process groups; Windows `taskkill /T`) instead of leaving child processes running.
