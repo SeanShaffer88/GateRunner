@@ -51,7 +51,8 @@ cwd = "sub/dir"              # optional, relative to the gate file
 - `command` as an **argv list** is preferred: no shell is involved, so quoting and injection surprises disappear.
 - `command` as a **string** is run through the system shell, for pipelines and redirects.
 - On a required step's failure (or timeout) the gate stops; remaining steps are reported as `SKIP`. Optional (`required = false`) failures warn and the gate continues.
-- Exit code is `1` if any required step failed or timed out, otherwise `0` (and `2` for usage / parse errors).
+- Gate files are schema-checked: unknown keys, wrong value types, empty commands, non-positive timeouts, and absolute `cwd` values are rejected before execution. Malformed gates exit `2` with an actionable error; a command that cannot be launched is reported as a failed step.
+- Exit code is `1` if any required step failed or timed out, otherwise `0` (and `2` for usage / parse errors). Ctrl-C stops the active step and its child processes, then exits `130`.
 
 ### Full example
 
@@ -141,6 +142,7 @@ The `gate.toml` in this repo runs `compileall` plus the full `unittest` discover
 - **Shell-string commands are trusted configuration.** A `command` given as a string is executed by the shell with your permissions. That is the point of a gate file you wrote yourself — but do not run a `gate.toml` from an untrusted source without reading it first. Prefer argv lists in shared gates.
 - Step output is expected to be line-oriented text; a step that floods output without newlines may appear in chunks.
 - GateRunner runs steps on the machine it is invoked on; a step whose toolchain is absent fails like it would in a terminal (the rust preset makes the windows-msvc clippy step optional for exactly this reason).
+- Timeouts and Ctrl-C terminate the step's process group on POSIX and use `taskkill /T` on Windows. A child process that deliberately detaches from that group/tree may not be terminated.
 - Requires Python 3.11+ for `tomllib`.
 
 ## License
