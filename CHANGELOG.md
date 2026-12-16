@@ -1,9 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.1.3 - 2026-12-16
 
 - Add a standalone downstream consumer test for the versioned `--json` plan and result contract.
-- Automate GitHub release publishing to PyPI with OIDC trusted publishing; tag/version validation and package checks run before upload.
+- Publish stable GitHub releases to PyPI without a stored API token. Check the tag, packages and installed command before upload.
 
 ## 0.1.2 - 2026-12-16
 

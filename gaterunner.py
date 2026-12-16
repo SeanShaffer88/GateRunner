@@ -42,7 +42,7 @@ import tomllib
 from dataclasses import asdict, dataclass, field
 from pathlib import Path, PureWindowsPath
 
-__version__ = "0.1.2"
+__version__ = "0.1.3"
 
 # ---------------------------------------------------------------------------
 # Data model

@@ -114,11 +114,11 @@ The standalone consumer in `tests/fixtures/json_consumer.py` demonstrates readin
 
 One-time setup is required before the first upload:
 
-1. Configure a PyPI Trusted Publisher for owner `SeanShaffer88`, repository `GateRunner`, workflow `.github/workflows/publish-pypi.yml`, and GitHub environment `pypi`. If the project has not been created on PyPI, use PyPI's pending-publisher flow.
-2. Ensure the GitHub repository has the `pypi` environment (add any desired protection rules there).
+1. Configure a PyPI Trusted Publisher for owner `SeanShaffer88`, repository `GateRunner`, workflow filename `publish-pypi.yml`, and GitHub environment `pypi`. If the project has not been created on PyPI, use PyPI's pending-publisher flow.
+2. Ensure the GitHub repository has the `pypi` environment (allow v-prefixed tags only).
 3. Publish a GitHub release whose tag matches the package version, for example `v0.1.3` for version `0.1.3`.
 
-This automation applies to future `published` releases; the existing v0.1.2 release predates the workflow and is not retroactively uploaded.
+Only stable GitHub releases publish. A manual workflow run builds and tests the package without uploading it. The existing v0.1.2 release predates the workflow and is not retroactively uploaded.
 
 ## Warnings
 
