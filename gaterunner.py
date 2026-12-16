@@ -29,18 +29,20 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import queue
 import shlex
+import signal
 import subprocess
 import sys
 import threading
 import time
 import tomllib
 from dataclasses import asdict, dataclass, field
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
-__version__ = "0.1.1"
+__version__ = "0.1.2"
 
 # ---------------------------------------------------------------------------
 # Data model
@@ -85,28 +87,82 @@ def load_gate(path: str | Path) -> Gate:
     p = Path(path)
     with p.open("rb") as fh:
         data = tomllib.load(fh)
+
+    if not isinstance(data, dict):
+        raise ValueError("gate file must contain a TOML table")
+    unknown_top = set(data) - {"gate", "step"}
+    if unknown_top:
+        raise ValueError(f"unknown top-level key(s): {', '.join(sorted(unknown_top))}")
+
     gate_info = data.get("gate", {})
-    name = str(gate_info.get("name", p.stem))
+    if not isinstance(gate_info, dict):
+        raise ValueError("[gate] must be a TOML table")
+    unknown_gate = set(gate_info) - {"name"}
+    if unknown_gate:
+        raise ValueError(f"unknown [gate] key(s): {', '.join(sorted(unknown_gate))}")
+    name = gate_info.get("name", p.stem)
+    if not isinstance(name, str) or not name.strip():
+        raise ValueError("[gate].name must be a non-empty string")
+
+    raw_steps = data.get("step", [])
+    if not isinstance(raw_steps, list):
+        raise ValueError("[[step]] entries must be an array of tables")
     steps: list[Step] = []
-    for raw in data.get("step", []):
+    step_keys = {"name", "command", "required", "timeout_sec", "env", "cwd"}
+    for index, raw in enumerate(raw_steps, start=1):
+        label = f"step {index}"
+        if not isinstance(raw, dict):
+            raise ValueError(f"{label} must be a TOML table")
+        unknown_step = set(raw) - step_keys
+        if unknown_step:
+            raise ValueError(f"{label}: unknown key(s): {', '.join(sorted(unknown_step))}")
         cmd = raw.get("command")
-        if cmd is None:
-            raise ValueError(f"step {raw.get('name', '?')!r} has no command")
-        if isinstance(cmd, list):
-            command: list[str] | str = [str(c) for c in cmd]
+        if isinstance(cmd, str):
+            if not cmd.strip():
+                raise ValueError(f"{label}: command must not be empty")
+            command: list[str] | str = cmd
+        elif isinstance(cmd, list) and cmd and all(isinstance(arg, str) for arg in cmd):
+            if not cmd[0].strip():
+                raise ValueError(f"{label}: command executable must not be empty")
+            command = cmd
         else:
-            command = str(cmd)
+            raise ValueError(f"{label}: command must be a non-empty string or argv list of strings")
+
+        step_name = raw.get("name", command if isinstance(command, str) else " ".join(command))
+        if not isinstance(step_name, str) or not step_name.strip():
+            raise ValueError(f"{label}: name must be a non-empty string")
+        required = raw.get("required", True)
+        if not isinstance(required, bool):
+            raise ValueError(f"{label}: required must be a boolean")
+
         timeout = raw.get("timeout_sec")
-        steps.append(
-            Step(
-                name=str(raw.get("name", command if isinstance(command, str) else " ".join(command))),
-                command=command,
-                required=bool(raw.get("required", True)),
-                timeout_sec=float(timeout) if timeout is not None else None,
-                env={str(k): str(v) for k, v in dict(raw.get("env", {})).items()},
-                cwd=str(raw["cwd"]) if raw.get("cwd") else None,
-            )
-        )
+        if timeout is not None:
+            if isinstance(timeout, bool) or not isinstance(timeout, (int, float)):
+                raise ValueError(f"{label}: timeout_sec must be a positive number")
+            timeout = float(timeout)
+            if not math.isfinite(timeout) or timeout <= 0:
+                raise ValueError(f"{label}: timeout_sec must be a finite positive number")
+
+        env = raw.get("env", {})
+        if not isinstance(env, dict) or any(
+            not isinstance(key, str) or not key or "=" in key or "\x00" in key
+            or not isinstance(value, str) or "\x00" in value
+            for key, value in env.items()
+        ):
+            raise ValueError(f"{label}: env must be a table of string keys and values")
+
+        cwd = raw.get("cwd")
+        if cwd is not None:
+            if not isinstance(cwd, str) or not cwd.strip():
+                raise ValueError(f"{label}: cwd must be a non-empty relative path")
+            windows_path = PureWindowsPath(cwd)
+            if Path(cwd).is_absolute() or windows_path.drive or windows_path.root:
+                raise ValueError(f"{label}: cwd must be relative to the gate file")
+
+        steps.append(Step(step_name, command, required, timeout, env.copy(), cwd))
+
+    if not steps:
+        raise ValueError("gate must contain at least one [[step]]")
     return Gate(name=name, steps=steps, path=p)
 
 
@@ -238,10 +294,38 @@ def collect_warnings(gate: Gate) -> list[str]:
 # ---------------------------------------------------------------------------
 
 
+def _kill_process_tree(proc: subprocess.Popen) -> None:
+    """Best-effort termination of a step and processes it spawned."""
+    if os.name == "nt":
+        # Popen.kill() only stops the direct child on Windows. taskkill /T
+        # includes descendants; fall back to Popen.kill if taskkill is absent.
+        try:
+            subprocess.run(
+                ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=5,
+                check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            if proc.poll() is None:
+                proc.kill()
+    else:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        except OSError:
+            if proc.poll() is None:
+                proc.kill()
+
+
 def _run_one(step: Step, base_dir: Path, out) -> tuple[str, float]:
     """Run one step, streaming output prefixed with the step name.
 
     Returns (result, duration) where result is PASS / FAIL / TIMEOUT.
+    A step is started in its own process group so timeout/cancellation can
+    stop descendants as well as the immediate child.
     """
     env = dict(os.environ)
     env.update(step.env)
@@ -254,10 +338,21 @@ def _run_one(step: Step, base_dir: Path, out) -> tuple[str, float]:
         env=env,
         cwd=str(cwd),
     )
-    if isinstance(step.command, list):
-        proc = subprocess.Popen([str(c) for c in step.command], **kwargs)
+    if os.name == "nt":
+        kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
     else:
-        proc = subprocess.Popen(step.command, shell=True, **kwargs)
+        kwargs["start_new_session"] = True
+
+    started = time.monotonic()
+    try:
+        if isinstance(step.command, list):
+            proc = subprocess.Popen(step.command, **kwargs)
+        else:
+            proc = subprocess.Popen(step.command, shell=True, **kwargs)
+    except (OSError, ValueError) as exc:
+        out.write(f"[{step.name}] ERROR: could not start command: {exc}\n")
+        out.flush()
+        return "FAIL", time.monotonic() - started
 
     lines: queue.Queue[str | None] = queue.Queue()
 
@@ -266,45 +361,59 @@ def _run_one(step: Step, base_dir: Path, out) -> tuple[str, float]:
             assert proc.stdout is not None
             for line in proc.stdout:
                 lines.put(line)
+        except (OSError, ValueError):
+            # The main thread may close the pipe after a descendant escaped
+            # process-tree termination; don't leak a reader-thread traceback.
+            pass
         finally:
             lines.put(None)
 
-    threading.Thread(target=reader, daemon=True).start()
+    reader_thread = threading.Thread(target=reader, daemon=True)
+    reader_thread.start()
 
-    start = time.monotonic()
     timed_out = False
     done_reading = False
-    while True:
-        if step.timeout_sec is not None and (time.monotonic() - start) > step.timeout_sec:
-            timed_out = True
-            proc.kill()
-        try:
-            line = lines.get(timeout=0.05)
-        except queue.Empty:
-            if proc.poll() is not None and done_reading:
-                break
-            if proc.poll() is not None and lines.empty():
-                # Reader may still be flushing; give it a brief chance.
+    try:
+        while True:
+            if (not timed_out and step.timeout_sec is not None
+                    and time.monotonic() - started >= step.timeout_sec):
+                timed_out = True
+                _kill_process_tree(proc)
+            try:
+                line = lines.get(timeout=0.05)
+            except queue.Empty:
+                if proc.poll() is not None and done_reading:
+                    break
                 continue
-            continue
-        if line is None:
-            done_reading = True
-            if proc.poll() is not None:
-                break
-            continue
-        out.write(f"[{step.name}] {line}")
-        out.flush()
+            if line is None:
+                done_reading = True
+                if proc.poll() is not None:
+                    break
+                continue
+            out.write(f"[{step.name}] {line}")
+            out.flush()
+    except KeyboardInterrupt:
+        _kill_process_tree(proc)
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+        raise
+    finally:
+        reader_thread.join(timeout=5)
+        if proc.stdout is not None:
+            try:
+                proc.stdout.close()
+            except OSError:
+                pass
+
     try:
         proc.wait(timeout=5)
     except subprocess.TimeoutExpired:
-        proc.kill()
+        _kill_process_tree(proc)
         proc.wait()
-    if proc.stdout is not None:
-        try:
-            proc.stdout.close()
-        except Exception:
-            pass
-    duration = time.monotonic() - start
+    duration = time.monotonic() - started
     if timed_out:
         return "TIMEOUT", duration
     return ("PASS" if proc.returncode == 0 else "FAIL"), duration
@@ -524,12 +633,19 @@ def main(argv: list[str] | None = None) -> int:
         except FileNotFoundError:
             print(f"error: gate file not found: {args.gate}", file=sys.stderr)
             return 2
+        except OSError as exc:
+            print(f"error: cannot read gate file {args.gate}: {exc}", file=sys.stderr)
+            return 2
         except (tomllib.TOMLDecodeError, ValueError) as exc:
             print(f"error: cannot parse {args.gate}: {exc}", file=sys.stderr)
             return 2
-        return run_gate(gate, dry_run=args.dry_run,
-                        out=sys.stderr if args.json else None,
-                        json_out=sys.stdout if args.json else None)
+        try:
+            return run_gate(gate, dry_run=args.dry_run,
+                            out=sys.stderr if args.json else None,
+                            json_out=sys.stdout if args.json else None)
+        except KeyboardInterrupt:
+            print("\nGateRunner interrupted.", file=sys.stderr)
+            return 130
 
     return 2
 

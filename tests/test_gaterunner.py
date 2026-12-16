@@ -5,8 +5,10 @@ import shlex
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -81,6 +83,50 @@ class RunTests(unittest.TestCase):
             self.assertEqual(code, 1)
             self.assertIn("TIMEOUT", out.getvalue())
 
+    def test_timeout_kills_spawned_descendant(self):
+        with tempfile.TemporaryDirectory() as td:
+            marker = Path(td) / "survived.txt"
+            child_code = f"import time; time.sleep(2.5); open({str(marker)!r}, 'w').write('alive')"
+            parent_code = (
+                "import subprocess,sys,time; "
+                f"subprocess.Popen([sys.executable, '-c', {child_code!r}]); "
+                "print('READY', flush=True); time.sleep(30)"
+            )
+            step = gr.Step("tree-timeout", [sys.executable, "-c", parent_code], timeout_sec=1)
+            output = io.StringIO()
+            started = time.monotonic()
+            result, _ = gr._run_one(step, Path(td), output)
+            elapsed = time.monotonic() - started
+            self.assertEqual(result, "TIMEOUT")
+            self.assertIn("READY", output.getvalue(), "child must be spawned before timeout")
+            self.assertLess(elapsed, 2.0)
+            time.sleep(2.6)
+            self.assertFalse(marker.exists(), "timed-out descendant should not outlive the step")
+
+    def test_interrupt_kills_spawned_descendant(self):
+        with tempfile.TemporaryDirectory() as td:
+            marker = Path(td) / "survived.txt"
+            child_code = f"import time; time.sleep(0.7); open({str(marker)!r}, 'w').write('alive')"
+            parent_code = (
+                "import subprocess,sys,time; "
+                f"subprocess.Popen([sys.executable, '-c', {child_code!r}]); "
+                "print('READY', flush=True); time.sleep(30)"
+            )
+            step = gr.Step("tree-interrupt", [sys.executable, "-c", parent_code])
+            original_get = gr.queue.Queue.get
+
+            def interrupt_after_ready(queue_obj, *args, **kwargs):
+                item = original_get(queue_obj, *args, **kwargs)
+                if item is not None:
+                    raise KeyboardInterrupt
+                return item
+
+            with mock.patch.object(gr.queue.Queue, "get", autospec=True, side_effect=interrupt_after_ready):
+                with self.assertRaises(KeyboardInterrupt):
+                    gr._run_one(step, Path(td), io.StringIO())
+            time.sleep(0.75)
+            self.assertFalse(marker.exists(), "interrupted descendant should be terminated")
+
     def test_string_command_and_env_and_cwd(self):
         with tempfile.TemporaryDirectory() as td:
             d = Path(td)
@@ -109,6 +155,80 @@ class RunTests(unittest.TestCase):
             self.assertEqual(code, 0)
             self.assertFalse((d / "nope.txt").exists())
             self.assertIn("Dry run", out.getvalue())
+
+
+class GateValidationTests(unittest.TestCase):
+    def test_invalid_gate_values_are_rejected_with_context(self):
+        invalid_bodies = [
+            """[[step]]
+name = "bad"
+command = []
+""",
+            """[[step]]
+name = "bad"
+command = ["echo"]
+required = "yes"
+""",
+            """[[step]]
+name = "bad"
+command = ["echo"]
+timeout_sec = 0
+""",
+            """[[step]]
+name = "bad"
+command = ["echo"]
+env = { FLAG = true }
+""",
+            """[[step]]
+name = "bad"
+command = ["echo"]
+cwd = "/tmp"
+""",
+            """[[step]]
+name = "bad"
+command = ["echo"]
+cwd = "C:/tmp"
+""",
+            """[[step]]
+name = "bad"
+command = ["echo"]
+requird = true
+""",
+        ]
+        for body in invalid_bodies:
+            with self.subTest(body=body), tempfile.TemporaryDirectory() as td:
+                path = write_gate(Path(td), body)
+                with self.assertRaisesRegex(ValueError, r"step 1|unknown"):
+                    gr.load_gate(path)
+
+    def test_cli_reports_invalid_gate_without_traceback(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = write_gate(Path(td), """[[step]]
+command = []
+""")
+            result = subprocess.run(
+                [sys.executable, gr.__file__, "run", str(path)],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("command must be", result.stderr)
+            self.assertNotIn("Traceback", result.stderr)
+
+    def test_missing_executable_is_a_failed_step_not_a_traceback(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = write_gate(Path(td), """[[step]]
+name = "missing"
+command = ["definitely-not-a-real-gaterunner-command"]
+""")
+            result = subprocess.run(
+                [sys.executable, gr.__file__, "run", str(path), "--json"],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(result.returncode, 1)
+            self.assertNotIn("Traceback", result.stderr)
+            payload = json.loads(result.stdout)
+            self.assertEqual(payload["steps"][0]["result"], "FAIL")
+            self.assertIn("could not start command", result.stderr)
 
 
 class WarningTests(unittest.TestCase):

@@ -3,9 +3,9 @@ name = "gaterunner"
 
 [[step]]
 name = "compileall"
-command = ["python3", "-m", "compileall", "gaterunner.py", "tests"]
+command = ["python", "-m", "compileall", "gaterunner.py", "tests"]
 
 [[step]]
 name = "test"
-command = ["python3", "-m", "unittest", "discover", "-s", "tests"]
+command = ["python", "-m", "unittest", "discover", "-s", "tests"]
 timeout_sec = 300
