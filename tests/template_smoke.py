@@ -110,18 +110,18 @@ def smoke_flutter_template() -> None:
             "version: 1.0.0+1\n"
             "environment:\n  sdk: '>=3.0.0 <4.0.0'\n"
             "dependencies:\n  flutter:\n    sdk: flutter\n"
-            "dev_dependencies:\n  flutter_test:\n    sdk: flutter\n"
-            "flutter:\n  uses-material-design: true\n",
+            "dev_dependencies:\n  flutter_test:\n    sdk: flutter\n",
             encoding="utf-8",
         )
         (project / "lib" / "main.dart").write_text(
-            "import 'package:flutter/material.dart';\n\n"
+            "import 'package:flutter/widgets.dart';\n\n"
             "void main() => runApp(const SmokeApp());\n\n"
             "class SmokeApp extends StatelessWidget {\n"
             "  const SmokeApp({super.key});\n\n"
             "  @override\n"
-            "  Widget build(BuildContext context) => const MaterialApp(\n"
-            "        home: Scaffold(body: Text('smoke')),\n"
+            "  Widget build(BuildContext context) => const Directionality(\n"
+            "        textDirection: TextDirection.ltr,\n"
+            "        child: Text('smoke'),\n"
             "      );\n"
             "}\n",
             encoding="utf-8",
