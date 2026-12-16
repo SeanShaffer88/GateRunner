@@ -130,6 +130,11 @@ def smoke_flutter_template() -> None:
             "}\n",
             encoding="utf-8",
         )
+        # Give the formatter the package metadata it expects, and start with a
+        # formatted fixture so the preset's format --check step tests the gate
+        # rather than failing on our hand-written sample source.
+        subprocess.run(["flutter", "pub", "get"], cwd=project, check=True)
+        subprocess.run(["dart", "format", "lib", "test"], cwd=project, check=True)
         text = run_gate_in(project, "flutter")
         if "All tests passed" not in text and "widget_test" not in text:
             raise AssertionError(f"flutter test output did not show its widget test:\n{text}")
